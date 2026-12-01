@@ -57,6 +57,7 @@ jobs:
       - name: Build firmware
         env:
           IDF_PATH: ${{ runner.temp }}/esp-idf
+          IDF_GITHUB_ASSETS: dl.espressif.com/github_assets
         run: |
           idf_commit=$(python3 -c "import json; print(json.load(open('dependencies.json'))['idf_commit'])")
           git init "$IDF_PATH"
