@@ -15,7 +15,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: stable
-          cache-dependency-path: collector/go.sum
+          cache-dependency-path: |
+            collector/go.sum
+            relay/go.sum
 
       - name: Test
         run: make test
@@ -37,6 +39,19 @@ jobs:
             else
               tar -czf "dist/$package.tar.gz" -C "$RUNNER_TEMP" "$package"
             fi
+          done
+
+      - name: Build relay archives
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+        run: |
+          for arch in amd64 arm64; do
+            package="curio-relay-linux-$arch"
+            directory="$RUNNER_TEMP/$package"
+            GOARCH="$arch" make relay BUILD_DIR="$directory"
+            cp LICENSE docs/relay.md "$directory/"
+            tar -czf "dist/$package.tar.gz" -C "$RUNNER_TEMP" "$package"
           done
 
       - name: Build firmware

@@ -28,7 +28,7 @@ file(GLOB_RECURSE CURIO_MODULE_FILES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_LIST_DIR}/modules/*/style.css")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_LIST_DIR}/modules/registry.json" ${CURIO_MODULE_INPUTS})
-project(curio VERSION 0.2.0)
+project(curio VERSION 0.3.0)
 
 partition_table_add_check_size_target(curio_check_size
     DEPENDS gen_project_binary
