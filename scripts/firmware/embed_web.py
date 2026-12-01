@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import gzip
+import json
 from pathlib import Path
 
 parser = argparse.ArgumentParser()
@@ -15,6 +16,8 @@ bundle = generate(args.modules)['output']
 assets = [('wifi.js', 'application/javascript; charset=utf-8'), ('vendor/js-yaml.min.js', 'application/javascript; charset=utf-8'), ('index.html', 'text/html; charset=utf-8'), ('style.css', 'text/css; charset=utf-8'), ('app.js', 'application/javascript; charset=utf-8'), ('setup.html', 'text/html; charset=utf-8'), ('setup.js', 'application/javascript; charset=utf-8')]
 lines = ['#pragma once', '#include <stdint.h>', '#include <stddef.h>',
          'typedef struct { const char *path, *type; const uint8_t *data; size_t size; } curio_web_asset_t;']
+login = Path(__file__).resolve().parents[2] / 'relay/login.html'
+lines.append('static const char curio_login_html[] = ' + json.dumps(login.read_text(), ensure_ascii=False) + ';')
 for index, (name, _) in enumerate(assets):
     data = gzip.compress(((bundle if name in ('app.js', 'style.css') else args.source) / name).read_bytes(), compresslevel=9, mtime=0)
     lines.append(f'static const uint8_t curio_web_{index}[] = {{')

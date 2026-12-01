@@ -15,6 +15,7 @@ Local YAML → Collector → HTTPS → Mosaico Hub → Display
 ```
 
 - Receive selected data sources from up to four machines.
+- Optionally connect through an [HTTPS/WSS relay](docs/relay.md) using an IP address or hostname.
 - Arrange clocks, weather, metrics, status cards, single-machine CPU/memory cards and Agent lists on a 4 × 6 grid. Widgets can be moved and resized; only the current page is instantiated.
 - Clocks use network time directly on the board, with a UTC offset per widget and optional seconds.
 - Select a city for Open-Meteo weather: Celsius temperature, conditions and humidity, refreshed every fifteen minutes.
@@ -103,6 +104,7 @@ Curio 是运行在 ESP-Mosaico 上的通用状态屏。Collector 自行选择上
 Collector 上报机器和应用状态。开发板自行读取时钟和传感器、查询天气，无需 Collector。
 
 - 接收最多四台机器各自选择上报的数据来源。
+- 可通过 [HTTPS/WSS 中转](docs/relay.md)跨网络上报和管理，支持直接使用 IP 地址。
 - 使用 4 列 × 6 行网格排布时钟、天气、数值、状态卡、单机 CPU/内存卡和 Agent 列表，支持移动、缩放；只创建当前页的组件。
 - 时钟由开发板直接网络校时，每个组件可设置 UTC 偏移和秒数显示。
 - 按城市配置 Open-Meteo 天气，显示摄氏温度、天气状态和湿度，每十五分钟更新。

@@ -168,6 +168,14 @@ static bool ipv4_config_valid(const curio_wifi_ipv4_t *v)
 static bool network_config_valid(const curio_network_config_t *network)
 {
     if (!network || network->wifi_count > CURIO_WIFI_MAX_NETWORKS) return false;
+    const curio_relay_config_t *relay = &network->relay;
+    if (*relay->url) {
+        size_t size = strnlen(relay->url, sizeof(relay->url));
+        if (size == sizeof(relay->url) || strncmp(relay->url, "wss://", 6) ||
+            !relay->url[6] || strchr("/:?#", relay->url[6]) || !token_valid(relay->token)) return false;
+        for (size_t i = 6; i < size; i++)
+            if ((unsigned char)relay->url[i] <= 32 || (unsigned char)relay->url[i] >= 127) return false;
+    }
     size_t hostname = strnlen(network->hostname, sizeof(network->hostname));
     if (!hostname || hostname > 32) return false;
     for (size_t i = 0; i < hostname; i++) {
@@ -296,8 +304,13 @@ bool curio_config_parse(const char *yaml, size_t size, curio_config_t *config, c
     if (!curio_string(device, "ntp_server", next->device.ntp_server, sizeof(next->device.ntp_server), "pool.ntp.org") ||
         !ntp_server_valid(next->device.ntp_server)) goto done;
     reason = "invalid network fields";
-    if ((network && !fields(network, "wifi|hostname")) ||
+    if ((network && !fields(network, "wifi|hostname|relay")) ||
         !curio_string(network, "hostname", next->network.hostname, sizeof(next->network.hostname), "curio")) goto done;
+    const cJSON *relay = field(network, "relay");
+    if (relay && (!fields(relay, "url|token|verify_tls") ||
+        !curio_string(relay, "url", next->network.relay.url, sizeof(next->network.relay.url), NULL) ||
+        !*next->network.relay.url || !token(relay, "token", next->network.relay.token) ||
+        !curio_boolean(relay, "verify_tls", false, &next->network.relay.verify_tls))) goto done;
     const cJSON *wifi = field(network, "wifi");
     if (wifi && (!cJSON_IsArray(wifi) || cJSON_GetArraySize(wifi) > CURIO_WIFI_MAX_NETWORKS)) goto done;
     next->network.wifi_count = wifi ? (size_t)cJSON_GetArraySize(wifi) : 0;
@@ -364,10 +377,16 @@ static cJSON *config_tree(const curio_config_t *c)
         !curio_put_number(alerts, "vibration_strength", c->alerts.vibration_strength) ||
         !curio_put_bool(alerts, "flash_enabled", c->alerts.flash_enabled)) goto fail;
     if (strcmp(c->device.ntp_server, "pool.ntp.org") && !curio_put_string(device, "ntp_server", c->device.ntp_server)) goto fail;
-    if (c->network.wifi_count || strcmp(c->network.hostname, "curio")) {
+    if (c->network.wifi_count || *c->network.relay.url || strcmp(c->network.hostname, "curio")) {
         cJSON *network = object(root, "network");
         if (!network || (strcmp(c->network.hostname, "curio") &&
             !curio_put_string(network, "hostname", c->network.hostname))) goto fail;
+        if (*c->network.relay.url) {
+            cJSON *relay = object(network, "relay");
+            if (!relay || !curio_put_string(relay, "url", c->network.relay.url) ||
+                !curio_put_string(relay, "token", c->network.relay.token) ||
+                !curio_put_bool(relay, "verify_tls", c->network.relay.verify_tls)) goto fail;
+        }
         if (c->network.wifi_count) {
             cJSON *wifi = cJSON_AddArrayToObject(network, "wifi");
             if (!wifi) goto fail;

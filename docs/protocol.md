@@ -6,14 +6,18 @@ Snapshots carry numeric metrics (`kind: metrics`), a status (`kind: status`), or
 
 ## Transport and authentication
 
-Use HTTPS on port 443 and `Authorization: Bearer <token>`. JSON and YAML use UTF-8. Collector skips certificate verification by default; `verify_tls: true`, `--verify-tls` or a configured `ca` enables it. Verification requires a trusted certificate whose SAN covers the connection hostname or IP.
+Direct Hub access uses HTTPS on port 443. Management pages and API requests use a login Cookie; snapshot uploads use `Authorization: Bearer <collector_token>`. JSON and YAML use UTF-8. Collector skips certificate verification by default; `verify_tls: true`, `--verify-tls` or a configured `ca` enables it. Verification requires a trusted certificate whose SAN covers the connection hostname or IP.
+
+An optional [HTTPS/WSS relay](relay.md) uses the same login flow and authenticates requests before forwarding them. Curio synchronizes its access tokens to the relay; requests inside the authenticated WSS tunnel use Bearer credentials. The Setup AP is local only.
 
 | Credential | Access |
 | --- | --- |
 | `access.collector_token` | `POST /api/v2/snapshot`, for any host ID |
-| `access.admin_token` | State, catalog, configuration, token management, diagnostics |
+| `access.admin_token` | Login for all management pages and APIs |
 
-Static web assets and `/healthz` are public on the normal HTTPS server. The temporary WPA2 Setup AP serves `http://192.168.4.1/setup.html` and the setup API without a separate token; access uses the random Wi-Fi password shown on the device. See [first setup](firmware.md#first-setup) for shared Wi-Fi import and [device controls](firmware.md#connection-and-troubleshooting) for opening the AP. Device credentials live in saved YAML in NVS, not in the firmware image. Full YAML exports contain Wi-Fi passwords, both tokens and the TLS private key in plaintext; keep them out of Git.
+`GET /login` serves a small form. `POST /login` accepts a URL-encoded `token` field and sets a Secure, HttpOnly, SameSite=Strict Cookie before redirecting to `/`. `POST /logout` clears it. Management writes and login/logout require a same-origin `Origin` header. Changing the management token invalidates existing Cookies and requires a new login. Static web assets and `/healthz` also require login.
+
+The temporary WPA2 Setup AP serves `http://192.168.4.1/setup.html` and the setup API without a separate token; access uses the random Wi-Fi password shown on the device. See [first setup](firmware.md#first-setup) for shared Wi-Fi import and [device controls](firmware.md#connection-and-troubleshooting) for opening the AP. Device credentials live in saved YAML in NVS, not in the firmware image. Full YAML exports contain Wi-Fi passwords, both tokens and the TLS private key in plaintext; keep them out of Git.
 
 ## Snapshots
 
@@ -81,7 +85,7 @@ Collector configuration and source selection are described in [collector.md](col
 | `GET /api/v2/catalog` | Reported hosts, sources, metric keys, units, data lifetimes and health; no metric values, status text or agent lists |
 | `GET /api/v2/state` | Current and retained metric values with `age_ms`, status objects, source health and agent lists |
 | `GET /api/v2/diagnostics` | Memory, tasks, widget instances, battery, orientation, and notification/output counters |
-| `GET /healthz` | Version and runtime status; no authentication required |
+| `GET /healthz` | Version and runtime status |
 
 State and catalog use `{"v":2,"hosts":[...]}`. Hosts contain `host_id`, `host_name`, `health`, and a `sources` object keyed by source ID. Metrics are objects keyed by metric key.
 
@@ -136,9 +140,9 @@ The same complete YAML is used by the setup API while the temporary AP is open:
 | `POST /api/v2/setup/restart` | Return 200 and schedule a device restart |
 | `POST /api/v2/setup/reset` | Mark configuration for reset and restart into the Setup AP; replace both YAML slots with defaults and new tokens at boot |
 
-Setup imports do not restart automatically; the setup page offers restart after a successful save, leaving time to download credentials. Reset restarts immediately and skips shared Wi-Fi import. The normal HTTPS `GET` and `PUT /api/v2/config` and `POST /api/v2/restart` require the admin token. The setup API is available only on the temporary AP; the physical AP password is its access control. `make provision` writes the same full YAML over Iris only while the device is unconfigured or physical Setup is open.
+Setup imports do not restart automatically; the setup page offers restart after a successful save, leaving time to download credentials. Reset restarts immediately and skips shared Wi-Fi import. The normal HTTPS configuration and restart endpoints require the management Cookie. The setup API is available only on the temporary AP; the physical AP password is its access control. `make provision` writes the same full YAML over Iris only while the device is unconfigured or physical Setup is open.
 
-`PUT /api/v2/tokens/admin` accepts a JSON body up to 512 bytes: `{"token":"new-admin-token-0001"}`. `POST /api/v2/tokens/collector` needs no body and generates a 64-character hexadecimal token. Both authenticate with the current admin token and return updated YAML and ETag. Replaced tokens stop working immediately.
+`PUT /api/v2/tokens/admin` accepts a JSON body up to 512 bytes: `{"token":"new-admin-token-0001"}`. `POST /api/v2/tokens/collector` needs no body and generates a 64-character hexadecimal token. Both require the management Cookie and return updated YAML and ETag. Replaced tokens stop working immediately; changing the management token requires logging in again.
 
 ## Screen configuration
 

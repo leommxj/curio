@@ -282,6 +282,16 @@ dependencies:
     - esp32h4
     - esp32s31
     version: 2.4.0
+  espressif/esp_websocket_client:
+    component_hash: c5a067a9fddea370c478017e66fac302f4b79c3d4027e9bdd42a019786cceb92
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.6.1
   espressif/freetype:
     component_hash: f31808b6826df6aa58713e7fc7bcdafaa9c28fab47d2b9e9684dac6d89e3aea3
     dependencies:
@@ -414,11 +424,12 @@ direct_dependencies:
 - espressif/esp_lcd_touch_cst9220
 - espressif/esp_lvgl_adapter
 - espressif/esp_tinyusb
+- espressif/esp_websocket_client
 - espressif/freetype
 - espressif/mdns
 - espressif/spi_nand_flash
 - idf
 - lvgl/lvgl
-manifest_hash: ddd4486b291ca2ab855f3878a129c8167444e29489742110090abc4b25b70624
+manifest_hash: bfa306f0672e7e6353a3050af2cda5950046f4216483c78f19ba6be066d02033
 target: esp32s31
 version: 3.0.0

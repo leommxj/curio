@@ -142,7 +142,7 @@ static void test_invalid(void)
 static void test_network_tls(void)
 {
     const char *yaml =
-        "network: {hostname: curio-desk, wifi: [{ssid: '工作室 WiFi', password: 'password123'}, {ssid: Guest}]}\n"
+        "network: {hostname: curio-desk, wifi: [{ssid: '工作室 WiFi', password: 'password123'}, {ssid: Guest}], relay: {url: 'wss://192.0.2.10:8443/relay', token: relay-token-123456}}\n"
         "tls:\n"
         "  certificate: |\n"
         "    -----BEGIN CERTIFICATE-----\n"
@@ -157,6 +157,7 @@ static void test_network_tls(void)
            !strcmp(config.network.wifi[0].password, "password123") &&
            !strcmp(config.network.wifi[1].ssid, "Guest") && !*config.network.wifi[1].password);
     assert(!strcmp(config.network.hostname, "curio-desk"));
+    assert(!strcmp(config.network.relay.url, "wss://192.0.2.10:8443/relay") && !config.network.relay.verify_tls);
     assert(strstr(config.tls.certificate, "example-certificate\n"));
     char *out = curio_config_yaml(&config);
     assert(out && strstr(out, "certificate: |") && strstr(out, "private_key: |") &&
@@ -168,6 +169,10 @@ static void test_network_tls(void)
     cJSON_free(out);
 
     const char *invalid[] = {
+        "network: {relay: {url: 'https://192.0.2.10/relay', token: relay-token-123456}}\n",
+        "network: {relay: {url: 'wss:///relay', token: relay-token-123456}}\n",
+        "network: {relay: {url: 'wss://192.0.2.10/relay', token: short}}\n",
+        "network: {relay: {url: 'wss://192.0.2.10/relay', token: relay-token-123456, verify_tls: wrong}}\n",
         "network: null\n", "network: {ssid: old}\n", "network: {wifi: null}\n",
         "network: {wifi: bad}\n", "network: {wifi: [null]}\n",
         "network: {wifi: [{}]}\n", "network: {wifi: [{ssid: ''}]}\n",
@@ -188,8 +193,10 @@ static void test_network_tls(void)
     };
     for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++) reject(invalid[i]);
 
+    assert(parse_extra("network: {relay: {url: 'wss://relay.example:8443/relay', token: relay-token-123456, verify_tls: true}}\n"));
+    assert(config.network.relay.verify_tls);
     assert(parse_extra("network: {wifi: []}\n"));
-    assert(config.network.wifi_count == 0);
+    assert(config.network.wifi_count == 0 && !*config.network.relay.url);
     assert(parse_extra("network: {wifi: [{ssid: one}, {ssid: two}, {ssid: three}, {ssid: four}]}\n"));
     assert(config.network.wifi_count == CURIO_WIFI_MAX_NETWORKS);
 

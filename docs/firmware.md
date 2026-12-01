@@ -64,6 +64,8 @@ Recovery replaces the bootloader, partition table and some factory applications.
 
 ## Connection and troubleshooting
 
+Optional remote Web and Collector access uses `network.relay`; see the [relay guide](relay.md).
+
 The default mDNS name is `curio.local`. If mDNS is unavailable, use local DNS or the device IP. The normal web **Device** tab can add, remove and reorder up to four Wi-Fi networks, change the hostname and download the certificate. Both this tab and the Setup AP page offer DHCP (default) or static IPv4 per network. Static mode requires an address, subnet mask, gateway and DNS server; see the [YAML fields](protocol.md#yaml-configuration-api). Use an unused address outside the router's DHCP pool. Save and restart to apply network changes.
 
 Collector skips certificate verification by default. When verification is enabled, the certificate must cover the endpoint hostname or IP. Changing IPv4 settings preserves the existing certificate; changing the hostname in the web form generates a new one. To include a new static IP in a generated certificate, remove the `tls` section in the full YAML editor and save, then download the new certificate and restart. Custom TLS values can also be imported there.

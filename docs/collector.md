@@ -2,6 +2,8 @@
 
 `curio-collector` runs collection modules and posts HTTPS snapshots to the Hub. Its local YAML file selects what to collect; Hub configuration selects what to display. See the [protocol](protocol.md) for snapshot fields and limits. Run the commands below from the repository root; see the [README](../README.md) for build instructions.
 
+For remote access through a relay, set `endpoint` to its HTTPS root; see the [relay guide](relay.md) for an IP and self-signed certificate example.
+
 ## Supported modules and platforms
 
 Collector is one executable with built-in modules. Each entry under `sources` configures a module instance with a source ID. For example, `system.cpu` is a source ID using `module: cpu`; Hub bindings use the host and source IDs.

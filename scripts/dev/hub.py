@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import sys
+from urllib.parse import parse_qs
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from modules import generate
@@ -144,7 +145,7 @@ def main():
         config_yaml = core.config_yaml(initial.encode())
         write_config(config_path, config_yaml)
     config = core.config_json(config_yaml)
-    config_lock = threading.RLock()
+    config_lock = threading.Lock()
 
     def save_config(body):
         nonlocal config_yaml, config
@@ -165,7 +166,7 @@ def main():
             super().setup()
             self.connection.settimeout(5)
 
-        def respond(self, code, body, mime='application/json; charset=utf-8', etag=None):
+        def respond(self, code, body, mime='application/json; charset=utf-8', etag=None, headers=None):
             if isinstance(body, dict):
                 body = json.dumps(body).encode()
             self.send_response(code)
@@ -173,16 +174,45 @@ def main():
             self.send_header('Content-Length', str(len(body)))
             self.send_header('Cache-Control', 'no-store')
             if etag is not None: self.send_header('ETag', etag)
+            for name, value in (headers or {}).items(): self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
 
-        def authorized(self, *tokens):
-            supplied = self.headers.get('Authorization', '').encode()
-            if any(value and secrets.compare_digest(supplied, ('Bearer ' + value).encode()) for value in tokens):
+        def cookie(self):
+            return hashlib.sha256(config['access']['admin_token'].encode()).hexdigest()
+
+        def logged_in(self):
+            return any(secrets.compare_digest(part.strip(), 'curio_session=' + self.cookie())
+                       for part in self.headers.get('Cookie', '').split(';'))
+
+        def authorized(self, collector=False):
+            allowed = (secrets.compare_digest(self.headers.get('Authorization', '').encode(),
+                                             ('Bearer ' + config['access']['collector_token']).encode())
+                       if collector else self.logged_in())
+            if allowed: return True
+            self.close_connection = True
+            if self.command == 'GET' and self.path in ('/', '/index.html'):
+                self.redirect('/login')
+            else:
+                self.respond(401, {'error': 'unauthorized'})
+            return False
+
+        def same_origin(self):
+            if self.headers.get('Origin', '').lower() == ('http://' + self.headers.get('Host', '')).lower():
                 return True
             self.close_connection = True
-            self.respond(401, {'error': 'unauthorized'})
+            self.respond(403, {'error': 'forbidden'})
             return False
+
+        def login_page(self, message='', code=200):
+            page = (ROOT / 'relay/login.html').read_text().replace('{{message}}', message)
+            self.respond(code, page.encode(), 'text/html; charset=utf-8')
+
+        def redirect(self, location, cookie=None):
+            headers = {'Location': location}
+            if cookie is not None:
+                headers['Set-Cookie'] = 'curio_session=' + cookie + '; HttpOnly; SameSite=Strict; Path=/'
+            self.respond(303, b'', headers=headers)
 
         def body(self, limit):
             try:
@@ -201,18 +231,21 @@ def main():
             return body
 
         def do_GET(self):
+            if self.path == '/login':
+                self.login_page()
+                return
+            with config_lock:
+                if not self.authorized(): return
+                if self.path == '/healthz':
+                    return self.respond(200, {'v': 2, 'status': 'ok', 'app': 'curio-dev'})
+                if self.path in ('/api/v2/state', '/api/v2/catalog'):
+                    return self.respond(200, core.state(self.path.rsplit('/', 1)[1]))
+                if self.path == '/api/v2/config':
+                    return self.config_response()
             files = {'/': ('index.html', 'text/html'), '/index.html': ('index.html', 'text/html'), '/style.css': ('style.css', 'text/css'), '/app.js': ('app.js', 'application/javascript'), '/wifi.js': ('wifi.js', 'application/javascript'), '/vendor/js-yaml.min.js': ('vendor/js-yaml.min.js', 'application/javascript')}
             if self.path in files:
                 name, mime = files[self.path]
                 self.respond(200, ((generate()['output'] if name in ('app.js', 'style.css') else WEB) / name).read_bytes(), mime + '; charset=utf-8')
-            elif self.path == '/healthz':
-                self.respond(200, {'v': 2, 'status': 'ok', 'app': 'curio-dev'})
-            elif self.path in ('/api/v2/state', '/api/v2/catalog'):
-                with config_lock:
-                    if self.authorized(config['access']['admin_token']): self.respond(200, core.state(self.path.rsplit('/', 1)[1]))
-            elif self.path == '/api/v2/config':
-                with config_lock:
-                    if self.authorized(config['access']['admin_token']): self.config_response()
             else:
                 self.respond(404, {'error': 'not found'})
 
@@ -241,9 +274,23 @@ def main():
             self.config_response()
 
         def do_POST(self):
+            if self.path != '/api/v2/snapshot' and not self.same_origin(): return
+            if self.path == '/login':
+                body = self.body(512)
+                if body is None: return
+                supplied = parse_qs(body.decode(errors='replace')).get('token', [''])[0]
+                with config_lock:
+                    if secrets.compare_digest(supplied.encode(), config['access']['admin_token'].encode()):
+                        self.redirect('/', self.cookie())
+                    else:
+                        self.login_page('管理 Token 无效', 401)
+                return
+            if self.path == '/logout':
+                self.redirect('/login', '; Max-Age=0')
+                return
             if self.path == '/api/v2/tokens/collector':
                 with config_lock:
-                    if not self.authorized(config['access']['admin_token']): return
+                    if not self.authorized(): return
                     self.mutate_token('collector_token', secrets.token_hex(32))
                 return
             if self.path != '/api/v2/snapshot':
@@ -251,19 +298,20 @@ def main():
                 self.respond(404, {'error': 'not found'})
                 return
             with config_lock:
-                if not self.authorized(config['access']['collector_token']): return
+                if not self.authorized(collector=True): return
                 body = self.body(16384)
                 if body is None: return
                 result = core.apply(body)
             self.respond([200, 400, 413, 503, 503][result], {'ok': True} if not result else {'error': ['ok', 'invalid snapshot', 'too large', 'capacity', 'out of memory'][result]})
 
         def do_PUT(self):
+            if not self.same_origin(): return
             if self.path not in ('/api/v2/config', '/api/v2/tokens/admin'):
                 self.close_connection = True
                 self.respond(404, {'error': 'not found'})
                 return
             with config_lock:
-                if not self.authorized(config['access']['admin_token']): return
+                if not self.authorized(): return
                 body = self.body(16384 if self.path == '/api/v2/config' else 512)
                 if body is None: return
                 if self.path == '/api/v2/config' and not self.check_match(): return

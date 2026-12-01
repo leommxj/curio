@@ -12,6 +12,8 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+import urllib.parse
+import http.cookiejar
 
 ROOT = Path(__file__).resolve().parents[2]
 COLLECTOR_TOKEN = 'integration-collector-token'
@@ -73,15 +75,27 @@ class CollectorHubIntegration(unittest.TestCase):
         line = self.hub.stdout.readline().strip()
         self.assertTrue(line.startswith('Curio development Hub:'), line)
         self.endpoint = line.split(': ', 1)[1]
+        self.cookies = http.cookiejar.CookieJar()
+        self.client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.cookies))
+        self.login()
+
+    def login(self):
+        request = urllib.request.Request(self.endpoint + '/login',
+                                         urllib.parse.urlencode({'token': self.admin_token}).encode(),
+                                         headers={'Origin': self.endpoint})
+        with self.client.open(request, timeout=5) as response:
+            self.assertEqual(response.status, 200)
+            self.assertTrue(response.url.endswith('/'))
 
     def request(self, method, path, body=None, token=None, headers=None):
         if body is not None and not isinstance(body, bytes):
             body = json.dumps(body).encode()
         request = urllib.request.Request(self.endpoint + path, data=body, method=method,
-                                         headers={'Authorization': 'Bearer ' + (token or self.admin_token),
-                                                  'Content-Type': 'application/json', **(headers or {})})
+                                         headers={'Origin': self.endpoint, 'Content-Type': 'application/json',
+                                                  **({'Authorization': 'Bearer ' + token} if token else {}),
+                                                  **(headers or {})})
         try:
-            response = urllib.request.urlopen(request, timeout=5)
+            response = (urllib.request.urlopen if token else self.client.open)(request, timeout=5)
         except urllib.error.HTTPError as error:
             response = error
         with response:
@@ -220,6 +234,8 @@ class CollectorHubIntegration(unittest.TestCase):
         code, saved = self.request('PUT', '/api/v2/tokens/admin', {'token': new_admin})
         self.assertEqual(code, 200, saved)
         self.admin_token = new_admin
+        self.assertEqual(self.request('GET', '/api/v2/config')[0], 401)
+        self.login()
         self.assertEqual(self.request('GET', '/api/v2/config', token=ADMIN_TOKEN)[0], 401)
         self.assertIn(new_admin, self.config()[0])
         self.stop(self.hub)

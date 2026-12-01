@@ -18,17 +18,11 @@
         <button data-tab="data">数据</button>
         <button data-tab="alerts">提醒</button>
         <button data-tab="device">设备</button>
-        <button id="logout">退出</button>
+        <form method="post" action="/logout"><button id="logout">退出</button></form>
       </nav>
     </header>
-    <form id="login">
-      <label>
-        管理 Token
-        <input id="token" type="password" required autocomplete="current-password" />
-      </label>
-      <button>连接</button>
-    </form>
     <p id="status" role="status"></p>
+    <p id="retry" hidden><a href="/">重新加载</a></p>
     <main hidden>
       <div class="workspace">
         <section id="editor"></section>

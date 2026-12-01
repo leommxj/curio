@@ -17,10 +17,12 @@ typedef struct {
 typedef struct { char admin_token[129], collector_token[129]; } curio_access_config_t;
 typedef struct { char address[16], netmask[16], gateway[16], dns[16]; } curio_wifi_ipv4_t;
 typedef struct { char ssid[33], password[65]; curio_wifi_ipv4_t ipv4; } curio_wifi_config_t;
+typedef struct { char url[256], token[129]; bool verify_tls; } curio_relay_config_t;
 typedef struct {
     char hostname[33];
     curio_wifi_config_t wifi[CURIO_WIFI_MAX_NETWORKS];
     size_t wifi_count;
+    curio_relay_config_t relay;
 } curio_network_config_t;
 typedef struct { char certificate[2048], private_key[2048]; } curio_tls_config_t;
 typedef struct {

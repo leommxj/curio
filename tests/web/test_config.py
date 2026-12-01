@@ -1,5 +1,7 @@
 """Run with a Python environment containing Playwright and Chromium."""
 import json
+import hashlib
+from urllib.parse import parse_qs
 import importlib.util
 from pathlib import Path
 import unittest
@@ -69,16 +71,34 @@ class ConfigBrowserTest(BrowserTest):
         self.regenerate_tls = False
         self.page.on("dialog", lambda dialog: dialog.accept())
         self.page.route("**/api/v2/**", self.api)
-        self.page.goto(f"http://127.0.0.1:{self.server.server_port}/")
-        self.page.locator("#token").fill(self.admin)
-        self.page.locator("#login button").click()
+        self.page.route("**/login", self.login)
+        self.page.route("**/logout", lambda route: route.fulfill(
+            status=303, headers={"Location": "/login", "Set-Cookie": "curio_session=; Max-Age=0; Path=/"}))
+        self.sign_in()
+
+    def cookie(self):
+        return "curio_session=" + hashlib.sha256(self.admin.encode()).hexdigest()
+
+    def login(self, route):
+        if route.request.method == "POST":
+            supplied = parse_qs(route.request.post_data)["token"][0]
+            self.assertEqual(supplied, self.admin)
+            route.fulfill(status=303, headers={"Location": "/", "Set-Cookie": self.cookie() + "; HttpOnly; SameSite=Strict; Path=/"})
+        else:
+            page = (WEB.parents[2] / "relay/login.html").read_text().replace("{{message}}", "")
+            route.fulfill(body=page, content_type="text/html")
+
+    def sign_in(self):
+        self.page.goto(f"http://127.0.0.1:{self.server.server_port}/login")
+        self.page.locator('[name="token"]').fill(self.admin)
+        self.page.locator('form button').click()
         self.page.locator("main").wait_for(state="visible")
 
     def api(self, route):
         request = route.request
         path = request.url.split("/api/v2/")[1]
         self.requests.append((path, request.method, request.headers, request.post_data))
-        if request.headers.get("authorization") != "Bearer " + self.admin:
+        if self.cookie() not in request.all_headers().get("cookie", ""):
             route.fulfill(status=401, json={"error": "Unauthorized"})
             return
         if path == "state":
@@ -125,6 +145,37 @@ class ConfigBrowserTest(BrowserTest):
     def config(self):
         return self.page.evaluate("jsyaml.load(yamlText)")
 
+    def test_cookie_login_rotation_logout_and_expiry(self):
+        self.assertEqual(self.page.locator('[name="token"]').count(), 0)
+        self.assertIsNone(self.page.evaluate("sessionStorage.getItem('curio-token')"))
+        self.tab("config")
+        self.page.locator("#new-admin-token").fill("new-admin-token-123456789")
+        self.page.locator("#save-admin-token").click()
+        self.page.wait_for_url("**/login")
+        self.sign_in()
+        self.page.locator("#logout").click()
+        self.page.wait_for_url("**/login")
+        self.assertEqual(self.context.cookies(), [])
+        self.sign_in()
+        self.context.clear_cookies()
+        self.page.evaluate("void poll()")
+        self.page.wait_for_url("**/login")
+        self.assertTrue(all("authorization" not in headers for _, _, headers, _ in self.requests))
+
+    def test_connection_failure_retry_and_poll_recovery(self):
+        self.page.route("**/api/v2/config", lambda route: route.fulfill(status=503, json={"error": "Device disconnected"}))
+        self.page.reload()
+        self.page.locator("#retry").wait_for(state="visible")
+        self.page.unroute("**/api/v2/config")
+        self.page.locator("#retry a").click()
+        self.page.locator("main").wait_for(state="visible")
+        self.page.route("**/api/v2/state", lambda route: route.fulfill(status=503, json={"error": "Device disconnected"}))
+        self.page.evaluate("poll()")
+        self.assertIn("Device disconnected", self.page.locator("#status").inner_text())
+        self.page.unroute("**/api/v2/state")
+        self.page.evaluate("poll()")
+        self.assertEqual(self.page.locator("#status").inner_text(), "")
+
     def test_forms_yaml_credentials_and_conflict(self):
         self.tab("alerts")
         volume = self.page.locator('[data-alert-field="volume"]')
@@ -150,15 +201,12 @@ class ConfigBrowserTest(BrowserTest):
         self.assertEqual(document["alerts"]["rules"][0]["duration"], 10)
         self.assertNotIn("host_id", document["alerts"]["rules"][1])
         self.tab("config")
-        self.page.locator("#new-admin-token").fill("new-admin-token-123456789")
-        self.page.locator("#save-admin-token").click()
-        self.page.wait_for_function("sessionStorage.getItem('curio-token') === 'new-admin-token-123456789'")
         self.page.locator("#generate-collector-token").click()
         self.page.wait_for_function("configDocument.access.collector_token === 'new-collector-token-123456789'")
         with self.page.expect_download() as info:
             self.page.locator("#export-yaml").click()
         exported = Path(info.value.path()).read_text()
-        self.assertIn("new-admin-token-123456789", exported)
+        self.assertIn(self.admin, exported)
         self.assertIn("new-collector-token-123456789", exported)
         self.assertEqual(info.value.suggested_filename, "curio.yaml")
         self.page.locator("#yaml-editor").fill(exported + "\n# pending edit\n")
@@ -180,12 +228,20 @@ class ConfigBrowserTest(BrowserTest):
         self.assertIn("initial-cert", Path(info.value.path()).read_text())
         self.change('[data-wifi-index="0"] [data-wifi-field="ssid"]', "New Studio")
         self.change("#network-hostname", "curio-renamed")
+        self.change("#relay-url", "wss://192.0.2.10:8443/relay")
+        self.change("#relay-token", "relay-token-123456")
+        self.page.locator("#relay-verify-tls").check()
         self.assertTrue(self.page.locator("#download-certificate").is_disabled())
         self.regenerate_tls = True
         self.save("#save-device")
         submitted = [body for path, method, _, body in self.requests if path == "config" and method == "PUT"][-1]
-        self.assertNotIn("tls:", submitted)
+        self.assertNotIn("\ntls:", submitted)
         self.assertEqual(self.config()["network"]["hostname"], "curio-renamed")
+        self.assertEqual(self.config()["network"]["relay"], {
+            "url": "wss://192.0.2.10:8443/relay", "token": "relay-token-123456", "verify_tls": True})
+        self.change("#relay-url", "")
+        self.save("#save-device")
+        self.assertNotIn("relay", self.config()["network"])
         self.assertIn("replacement-cert", self.config()["tls"]["certificate"])
         self.assertFalse(any(path == "restart" for path, *_ in self.requests))
         with self.page.expect_download() as info:
@@ -208,7 +264,7 @@ class ConfigBrowserTest(BrowserTest):
         restarts = [(method, headers) for path, method, headers, _ in self.requests if path == "restart"]
         self.assertEqual(len(restarts), 1)
         self.assertEqual(restarts[0][0], "POST")
-        self.assertEqual(restarts[0][1]["authorization"], "Bearer " + self.admin)
+        self.assertNotIn("authorization", restarts[0][1])
 
     def test_static_ipv4_yaml_reload_and_dhcp(self):
         self.tab("device")
@@ -304,7 +360,9 @@ class ConfigBrowserTest(BrowserTest):
         self.tab("config")
         self.page.locator("#yaml-editor").fill(FIXTURE.replace(self.admin, "raw-admin-token-123456789"))
         self.page.locator("#save-config").click()
-        self.page.wait_for_function("sessionStorage.getItem('curio-token') === 'raw-admin-token-123456789'")
+        self.page.wait_for_url("**/login")
+        self.sign_in()
+        self.tab("config")
         self.page.locator("#reload-config").click()
         self.page.wait_for_function("document.querySelector('main').inert === false")
         self.assertEqual(self.config()["access"]["admin_token"], "raw-admin-token-123456789")

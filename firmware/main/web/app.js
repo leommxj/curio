@@ -15,7 +15,7 @@ const $ = (s) => document.querySelector(s),
           "'": "&#39;",
         })[c],
     );
-let token = sessionStorage.getItem("curio-token") || "",
+let ready = false,
   configDocument,
   configEtag = "",
   yamlText = "",
@@ -337,7 +337,16 @@ function parseConfig(source) {
       "device",
     );
   if (value.network !== undefined) {
-    keys(value.network, ["wifi", "hostname"], "network");
+    keys(value.network, ["wifi", "hostname", "relay"], "network");
+    if (value.network.relay !== undefined) {
+      const relay = value.network.relay;
+      keys(relay, ["url", "token", "verify_tls"], "network.relay");
+      if (typeof relay.url !== "string" || bytes(relay.url) > 255 ||
+          !/^wss:\/\/[^/:?#\s][^\s]*$/.test(relay.url) || /[^\x21-\x7e]/.test(relay.url))
+        throw Error("network.relay.url 须为 WSS 地址，例如 wss://192.0.2.10:10888/relay");
+      if (typeof relay.token !== "string" || !/^[\x21-\x7e]{16,128}$/.test(relay.token))
+        throw Error("network.relay.token 须为 16–128 位 ASCII Token");
+    }
     if (value.network.wifi !== undefined) {
       validateWifi(value.network.wifi);
       for (const [i, wifi] of value.network.wifi.entries())
@@ -451,6 +460,7 @@ function parseConfig(source) {
       ssid: "string",
       password: "string",
       hostname: "string",
+      verify_tls: "boolean",
       certificate: "string",
       private_key: "string",
     };
@@ -550,6 +560,7 @@ function syncFormYaml() {
         ...(ipv4 !== undefined ? { ipv4 } : {}),
       })),
       ...(network.hostname !== "curio" ? { hostname: network.hostname } : {}),
+      ...(network.relay?.url ? { relay: network.relay } : {}),
     },
   }, {
     noRefs: true,
@@ -563,36 +574,45 @@ function applyRawDraft() {
   Object.values(widgetTypes).forEach((module) => module.clear?.());
   loadFormConfig(parsed);
 }
+function goToLogin() {
+  ready = false;
+  clearTimeout(pollTimer);
+  location.assign("/login");
+}
+async function apiRequest(path, options = {}) {
+  const response = await fetch("/api/v2/" + path, options);
+  if (response.status === 401) {
+    goToLogin();
+    throw Error("请重新登录");
+  }
+  if (!response.ok) {
+    let error;
+    try {
+      error = (await response.json()).error;
+    } catch {}
+    throw Error(
+      response.status === 409
+        ? "配置已变更，请重新加载"
+        : error || `请求失败 (${response.status})`,
+    );
+  }
+  return response;
+}
 async function configRequest(method = "GET", path = "config", body) {
-  const headers = { Authorization: "Bearer " + token };
+  const headers = {};
   if (body !== undefined)
     headers["Content-Type"] =
       path === "config" ? "application/yaml" : "application/json";
   if (method === "PUT" && path === "config") headers["If-Match"] = configEtag;
   $("main").inert = true;
   try {
-    const response = await fetch("/api/v2/" + path, {
+    const response = await apiRequest(path, {
       method,
       headers,
       ...(body === undefined
         ? {}
         : { body: path === "config" ? body : JSON.stringify(body) }),
     });
-    if (response.status === 401) {
-      logout();
-      throw Error("管理 Token 无效");
-    }
-    if (!response.ok) {
-      let error;
-      try {
-        error = (await response.json()).error;
-      } catch {}
-      throw Error(
-        response.status === 409
-          ? "配置已变更，请重新加载"
-          : error || `请求失败 (${response.status})`,
-      );
-    }
     const source = await response.text(),
       parsed = parseConfig(source);
     const etag = response.headers.get("ETag");
@@ -600,8 +620,11 @@ async function configRequest(method = "GET", path = "config", body) {
     loadFormConfig(parsed);
     yamlText = source;
     configEtag = etag;
-    token = parsed.access.admin_token;
-    sessionStorage.setItem("curio-token", token);
+    if (path === "tokens/admin") {
+      goToLogin();
+    } else if (method === "PUT" && path === "config") {
+      state = await fetchState();
+    }
     dirtySections.clear();
     draftSource = "synced";
     layoutHistory.length = 0;
@@ -668,42 +691,18 @@ document.addEventListener("change", async (event) => {
 });
 
 async function fetchState() {
-  const r = await fetch("/api/v2/state", {
-    headers: { Authorization: "Bearer " + token },
-  });
-  if (r.status === 401) {
-    logout();
-    throw Error("管理 Token 无效");
-  }
-  if (!r.ok) {
-    let message;
-    try {
-      const e = await r.json();
-      message = e.error;
-    } catch {}
-    throw Error(message || `请求失败 (${r.status})`);
-  }
+  const r = await apiRequest("state");
   return r.json();
-}
-function logout() {
-  if (display) renderPreview();
-  clearTimeout(pollTimer);
-  token = "";
-  sessionStorage.removeItem("curio-token");
-  $("main").hidden = true;
-  $("#login").hidden = false;
-  $("#token").value = "";
 }
 async function connect() {
   try {
     clearTimeout(pollTimer);
     await configRequest();
-    const loadedState = await fetchState();
+    state = await fetchState();
     resetAutoPage();
-    state = loadedState;
     pollError = "";
-    sessionStorage.setItem("curio-token", token);
-    $("#login").hidden = true;
+    ready = true;
+    $("#retry").hidden = true;
     $("main").hidden = false;
     selected = Math.max(
       0,
@@ -714,14 +713,15 @@ async function connect() {
     schedule();
   } catch (e) {
     status(e.message);
+    $("#retry").hidden = false;
   }
 }
 function schedule() {
   clearTimeout(pollTimer);
-  if (token && !document.hidden) pollTimer = setTimeout(poll, 2500);
+  if (ready && !document.hidden) pollTimer = setTimeout(poll, 2500);
 }
 async function poll() {
-  if (polling || document.hidden || !token) return;
+  if (polling || document.hidden || !ready) return;
   polling = true;
   try {
     state = await fetchState();
@@ -919,7 +919,7 @@ function renderEditor() {
         ${wifiIpv4Controls(wifi)}
       </div>`).join("");
     $("#editor").innerHTML =
-      `<section class="panel"><h2>设备</h2><label>NTP 服务器<input id="ntp-server" maxlength="127" value="${esc(device.ntp_server)}"></label><label>亮度<input id="brightness" type="number" min="0" max="100" value="${device.brightness}"></label><label class="switch-field"><input id="auto-rotate" type="checkbox" role="switch" ${device.auto_rotate ? "checked" : ""}><span>自动旋转</span></label><label>手动方向<select id="rotation" ${device.auto_rotate ? "disabled" : ""}>${[0, 90, 180, 270].map((x) => `<option value="${x}" ${x === device.rotation ? "selected" : ""}>${x}°</option>`).join("")}</select></label><div class="wifi-heading"><h3>Wi-Fi 网络</h3><button id="add-wifi" ${network.wifi.length >= 4 ? "disabled" : ""}>添加网络</button></div>${wifiRows}<label>主机名<input id="network-hostname" maxlength="32" value="${esc(network.hostname)}"></label><p>网络设置和证书在重启后生效。</p><div class="actions"><button id="save-device">保存</button><button id="reload">重新加载</button><button id="restart-device">重启</button><button id="download-certificate" ${configDocument.tls?.certificate ? "" : "disabled"}>下载证书</button></div></section>`;
+      `<section class="panel"><h2>设备</h2><label>NTP 服务器<input id="ntp-server" maxlength="127" value="${esc(device.ntp_server)}"></label><label>亮度<input id="brightness" type="number" min="0" max="100" value="${device.brightness}"></label><label class="switch-field"><input id="auto-rotate" type="checkbox" role="switch" ${device.auto_rotate ? "checked" : ""}><span>自动旋转</span></label><label>手动方向<select id="rotation" ${device.auto_rotate ? "disabled" : ""}>${[0, 90, 180, 270].map((x) => `<option value="${x}" ${x === device.rotation ? "selected" : ""}>${x}°</option>`).join("")}</select></label><div class="wifi-heading"><h3>Wi-Fi 网络</h3><button id="add-wifi" ${network.wifi.length >= 4 ? "disabled" : ""}>添加网络</button></div>${wifiRows}<label>主机名<input id="network-hostname" maxlength="32" value="${esc(network.hostname)}"></label><h3>中转（可选）</h3><label>WSS 地址<input id="relay-url" maxlength="255" placeholder="wss://192.0.2.10:10888/relay" value="${esc(network.relay?.url ?? "")}"></label><label>中转 Token<input id="relay-token" type="password" maxlength="128" autocomplete="new-password" value="${esc(network.relay?.token ?? "")}"></label><label class="switch-field"><input id="relay-verify-tls" type="checkbox" ${network.relay?.verify_tls ? "checked" : ""}><span>校验中转 TLS 证书</span></label><p>地址可使用 IP 或主机名，留空关闭中转。自签名证书可关闭校验。</p><p>网络设置和证书在重启后生效。</p><div class="actions"><button id="save-device">保存</button><button id="reload">重新加载</button><button id="restart-device">重启</button><button id="download-certificate" ${configDocument.tls?.certificate ? "" : "disabled"}>下载证书</button></div></section>`;
     return;
   }
   const p = page();
@@ -1036,12 +1036,6 @@ function addWidget() {
   markDisplayDirty();
   render();
 }
-$("#login").onsubmit = (e) => {
-  e.preventDefault();
-  token = $("#token").value.trim();
-  connect();
-};
-$("#logout").onclick = logout;
 document.addEventListener(
   "toggle",
   (event) => {
@@ -1102,6 +1096,17 @@ document.addEventListener("change", (e) => {
       t.closest(".alert-rule").querySelector(".widget-summary").innerHTML =
         alertSummary(rule);
     }
+    return;
+  }
+  if (t.id.startsWith("relay-")) {
+    network.relay = {
+      url: $("#relay-url").value.trim(),
+      token: $("#relay-token").value,
+      verify_tls: $("#relay-verify-tls").checked,
+    };
+    if (!network.relay.url) delete network.relay;
+    markDirty("device");
+    status("");
     return;
   }
   if (t.id === "ntp-server") {
@@ -1191,7 +1196,7 @@ document.addEventListener("click", async (e) => {
   if (Object.values(widgetTypes).some((module) => module.click?.(t))) return;
   try {
     if (t.dataset.tab) {
-      if (!display || !token) return;
+      if (!display || !ready) return;
       if (tab === "config") applyRawDraft();
       else syncFormYaml();
       tab = t.dataset.tab;
@@ -1275,15 +1280,7 @@ document.addEventListener("click", async (e) => {
     } else if (t.id === "restart-device") {
       if (dirty()) throw Error("请先保存或重新加载配置");
       if (!confirm("重启设备？")) return;
-      const response = await fetch("/api/v2/restart", {
-        method: "POST",
-        headers: { Authorization: "Bearer " + token },
-      });
-      if (response.status === 401) {
-        logout();
-        throw Error("管理 Token 无效");
-      }
-      if (!response.ok) throw Error(`重启失败 (${response.status})`);
+      await apiRequest("restart", { method: "POST" });
       status("设备正在重启，请稍后重新连接");
     } else if (t.id === "download-certificate") {
       const certificate = configDocument.tls?.certificate;
@@ -1419,7 +1416,7 @@ function resetAutoPage() {
 }
 let previewClockSecond = -1;
 setInterval(() => {
-  if (!display || document.hidden || tab !== "screen" || !token || gesture)
+  if (!display || document.hidden || tab !== "screen" || !ready || gesture)
     return;
   const second = Math.floor(Date.now() / 1000);
   const changed = page()
@@ -1436,4 +1433,4 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) poll();
 });
 addEventListener("resize", resize);
-if (token) connect();
+connect();

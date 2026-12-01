@@ -80,15 +80,8 @@ h3 {
 p {
   overflow-wrap: anywhere;
 }
-#login {
-  max-width: 380px;
-  margin: 70px auto;
-  background: white;
-  padding: 28px;
-  border: 1px solid #dce2d7;
-  border-radius: 16px;
-}
-#status {
+#status,
+#retry {
   max-width: 1240px;
   margin: 16px auto;
   padding: 0 2px;
@@ -364,7 +357,6 @@ header strong::before {
   margin-right: 10px;
   vertical-align: middle;
 }
-#login button,
 #save,
 #save-device,
 #save-alerts {
@@ -697,10 +689,6 @@ summary:focus-visible {
 @media (max-width: 480px) {
   .fields {
     grid-template-columns: minmax(0, 1fr);
-  }
-  #login {
-    margin-left: 4vw;
-    margin-right: 4vw;
   }
   header {
     padding-top: 16px;
