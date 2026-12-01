@@ -13,13 +13,14 @@ python = $(call quote,$(PYTHON))
 go = $(call quote,$(GO))
 mosaico = $(python) scripts/firmware/mosaico.py
 device = $(if $(DEVICE),--device-id $(call quote,$(DEVICE)))
+relay_binary = $(call absolute,$(BUILD_DIR))/curio-relay
 collector_binary = $(call absolute,$(BUILD_DIR))/curio-collector
 windows_dir = $(call absolute,$(BUILD_DIR))/windows
 firmware_bundle = $(FIRMWARE_BUILD_DIR)/curio-system-update.irisfw
 
 .PHONY: modules help deps deps-host configure provision firmware flash doctor status screenshot recover collector collector-windows \
         install-collector uninstall-collector dev-hub test test-collector test-core test-scripts \
-        test-integration test-ui test-web
+        test-integration test-ui test-web relay test-relay
 
 help:
 	@printf '%s\n' \
@@ -33,6 +34,7 @@ help:
 	  'make status [DEVICE=id]              Read device status' \
 	  'make screenshot [OUTPUT=path.png]    Capture the device screen' \
 	  'make recover MAC=xx:xx:xx:xx:xx:xx   Install the official recovery image' \
+	  'make relay                          Build the HTTPS/WSS relay' \
 	  'make collector                      Build the Collector' \
 	  'make collector-windows              Build Windows amd64 Collector with setup window' \
 	  'make install-collector [MODE=user]   Build and install a systemd service' \
@@ -77,6 +79,10 @@ screenshot: deps
 recover: deps
 	$(mosaico) recover --source reviewed --hardware-mac $(call quote,$(MAC))
 
+relay:
+	@mkdir -p $(call quote,$(BUILD_DIR))
+	$(go) -C relay build -buildvcs=false -o $(call quote,$(relay_binary)) .
+
 collector:
 	@mkdir -p $(call quote,$(BUILD_DIR))
 	$(go) -C collector build -buildvcs=false -o $(call quote,$(collector_binary)) .
@@ -100,7 +106,11 @@ uninstall-collector:
 dev-hub: deps-host
 	$(python) scripts/dev/hub.py $(ARGS)
 
-test: test-collector test-core test-scripts test-integration
+test: test-relay test-collector test-core test-scripts test-integration
+
+test-relay:
+	$(go) -C relay test -race ./...
+	$(go) -C relay vet ./...
 
 test-collector:
 	$(go) -C collector test -race ./...
